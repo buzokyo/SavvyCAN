@@ -8,6 +8,10 @@
 #include <QDateTime>
 #include <QSettings>
 #include <algorithm>
+#include <utility>
+#include <new>
+#include <QMutexLocker>
+#include <QMessageBox>
 #include "utility.h"
 
 CommFrameModel::~CommFrameModel()
@@ -347,6 +351,8 @@ void CommFrameModel::setSearchFilter(const QString &text)
     QString stripped = text;
     if (stripped.startsWith("0x", Qt::CaseInsensitive))
         stripped = stripped.mid(2);
+    if (m_searchFilter.compare(stripped, Qt::CaseInsensitive) == 0)
+        return;
     m_searchFilter = stripped;
     sendRefresh();
 }
@@ -1246,55 +1252,67 @@ void CommFrameModel::trimToFrameLimit(int incomingCount)
 
 void CommFrameModel::sendRefresh()
 {
-    qDebug() << "Sending mass refresh";    
-
-    if(overwriteDups)
+    if (overwriteDups)
     {
         recalcOverwrite();
+        return;
     }
-    else
+
+    bool allocationFailed = false;
     {
-        QVector<CommFrame> tempContainer;
-        int count = frames.count();
-        for (int i = 0; i < count; i++)
-        {
-            if (passesFrameFilters(frames[i]))
-            {
-                tempContainer.append(frames[i]);
-            }
-        }
-
-        if (changingOnly)
-        {
-            QVector<CommFrame> changingFiltered;
-            QHash<quint64, QByteArray> newSeen;
-            for (const CommFrame &f : tempContainer)
-            {
-                quint64 ckey = changingKey(f);
-                if (!newSeen.contains(ckey) || newSeen[ckey] != f.payload())
-                {
-                    newSeen[ckey] = f.payload();
-                    changingFiltered.append(f);
-                }
-            }
-            tempContainer = changingFiltered;
-            lastSeenData = newSeen;
-        }
-
-        // Rebuild per-ID count cache from all frames (not just filtered)
-        m_idCounts.clear();
-        int total = frames.count();
-        for (int i = 0; i < total; ++i)
-            m_idCounts[(int)frames[i].frameId()]++;
-
-        mutex.lock();
+        QMutexLocker locker(&mutex);
         beginResetModel();
-        filteredFrames.clear();
-        filteredFrames.append(tempContainer);
-        filteredFrames.reserve(preallocSize);
+        // clear() may retain the large backing allocation. Release it before
+        // constructing the replacement view, not after a third list exists.
+        QVector<CommFrame>().swap(filteredFrames);
+        lastSeenData.clear();
+        try
+        {
+            // Count the actual matches so a sparse search need not reserve the
+            // entire capture. Also avoid geometric growth for unfiltered logs.
+            // Changing-only has a stateful predicate, so build it in one pass.
+            if (!changingOnly)
+            {
+                qsizetype matches = 0;
+                for (const CommFrame &frame : std::as_const(frames))
+                    if (passesFrameFilters(frame)) ++matches;
+                filteredFrames.reserve(matches);
+            }
+            QHash<int, int> counts;
+            for (const CommFrame &frame : std::as_const(frames))
+            {
+                ++counts[static_cast<int>(frame.frameId())];
+                if (!passesFrameFilters(frame)) continue;
+                if (changingOnly)
+                {
+                    const quint64 key = changingKey(frame);
+                    const QByteArray payload = frame.payload();
+                    const auto it = lastSeenData.constFind(key);
+                    if (it != lastSeenData.constEnd() && it.value() == payload)
+                        continue;
+                    lastSeenData.insert(key, payload);
+                }
+                filteredFrames.append(frame);
+            }
+            m_idCounts.swap(counts);
+        }
+        catch (const std::bad_alloc &)
+        {
+            // Keep the complete capture intact. Do not expose a partial view
+            // or leave the Qt model reset/mutex active after the exception.
+            QVector<CommFrame>().swap(filteredFrames);
+            lastSeenData.clear();
+            allocationFailed = true;
+        }
         lastUpdateNumFrames = 0;
         endResetModel();
-        mutex.unlock();
+    }
+    if (allocationFailed)
+    {
+        qWarning() << "Insufficient memory to rebuild filtered frame view";
+        QMessageBox::warning(qApp->activeWindow(), tr("Insufficient memory"),
+            tr("The full capture is still loaded, but the filtered view could not be allocated. "
+               "Use a more restrictive filter or close other applications and change the search filter to retry."));
     }
 }
 
@@ -1334,8 +1352,8 @@ void CommFrameModel::clearFrames()
 {
     mutex.lock();
     this->beginResetModel();
-    frames.clear();
-    filteredFrames.clear();
+    QVector<CommFrame>().swap(frames);
+    QVector<CommFrame>().swap(filteredFrames);
     nextCaptureOrder = 0;
     m_idCounts.clear();
     if(filtersPersistDuringClear == false)
@@ -1346,8 +1364,6 @@ void CommFrameModel::clearFrames()
         lengthFilters.clear();
     }
     lastSeenData.clear();
-    frames.reserve(preallocSize);
-    filteredFrames.reserve(preallocSize);
     this->endResetModel();
     lastUpdateNumFrames = 0;
     mutex.unlock();
@@ -1360,45 +1376,45 @@ void CommFrameModel::clearFrames()
  * you can't insert frames with it. Instead this function
  * allows for a mass import of frames into the model
  */
-void CommFrameModel::insertFrames(const QVector<CommFrame> &newFrames)
+void CommFrameModel::insertFrames(QVector<CommFrame> newFrames)
 {
-    //not resetting the model here because the serial worker automatically does a bulk refresh every 1/4 second
-    //and that refresh will cause the view to update. If you do both it usually ends up thinking you have
-    //double the number of frames.
-    //beginResetModel();
-    mutex.lock();
-    // int insertedFiltered = 0;
-    for (int i = 0; i < newFrames.count(); i++)
     {
-        frames.append(newFrames[i]);
-        m_idCounts[(int)newFrames[i].frameId()]++;
-        if (!filters.contains(newFrames[i].frameId()))
+        QMutexLocker locker(&mutex);
+        const qsizetype first = frames.size();
+        // The usual import path has just cleared the old model. Take ownership
+        // of the already-decoded array instead of copying millions of records.
+        if (frames.isEmpty())
+            frames.swap(newFrames);
+        else
+            frames.append(newFrames);
+        QVector<CommFrame>().swap(newFrames);
+
+        // Register the complete set of filters before constructing the view.
+        // Preserve the original import behavior for ID/bus/dir/length filters.
+        for (qsizetype i = first; i < frames.size(); ++i)
         {
-            filters.insert(newFrames[i].frameId(), true);
-            needFilterRefresh = true;
-        }
-        if (filters[newFrames[i].frameId()])
-        {
-            busFilters.insert(newFrames[i].getBus(), true);
-            needFilterRefresh = true;
-        }
-        {
-            int dir = newFrames[i].isReceived() ? 1 : 0;
+            const CommFrame &frame = frames.at(i);
+            ++m_idCounts[static_cast<int>(frame.frameId())];
+            if (!filters.contains(frame.frameId()))
+            {
+                filters.insert(frame.frameId(), true);
+                needFilterRefresh = true;
+            }
+            if (filters.value(frame.frameId()))
+            {
+                busFilters.insert(frame.getBus(), true);
+                needFilterRefresh = true;
+            }
+            const int dir = frame.isReceived() ? 1 : 0;
             if (!dirFilters.contains(dir)) { dirFilters.insert(dir, true); needFilterRefresh = true; }
-            int len = newFrames[i].payload().length();
+            const int len = frame.payload().length();
             if (!lengthFilters.contains(len)) { lengthFilters.insert(len, true); needFilterRefresh = true; }
         }
-        if (passesFrameFilters(newFrames[i]))
-        {
-            // insertedFiltered++;
-            filteredFrames.append(newFrames[i]);
-        }
+        lastUpdateNumFrames = 0;
     }
-    lastUpdateNumFrames = newFrames.count();
-    mutex.unlock();
-    //endResetModel();
-    //beginInsertRows(QModelIndex(), filteredFrames.count() + 1, filteredFrames.count() + insertedFiltered);
-    //endInsertRows();
+    // Exactly one rebuild, including the active search and changing-only
+    // policy. updateFilterList subsequently reapplies the same search text.
+    sendRefresh();
     if (needFilterRefresh) emit updatedFiltersList();
 }
 

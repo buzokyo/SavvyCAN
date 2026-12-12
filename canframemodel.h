@@ -78,7 +78,7 @@ public:
     void normalizeTiming();
     void recalcOverwrite();
     bool needsFilterRefresh();
-    void insertFrames(const QVector<CommFrame> &newFrames);
+    void insertFrames(QVector<CommFrame> newFrames);
     void sortByColumn(int column);
     int getIndexFromTimeID(unsigned int ID, double timestamp);
     int64_t getTimeOffset() const { return timeOffset; } //taken off each new frame's timestamp as it's added

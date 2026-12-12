@@ -35,6 +35,8 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <utility>
+#include <new>
 /*
 Some notes on things I'd like to put into the program but haven't put on github (yet)
 
@@ -1074,7 +1076,15 @@ bool MainWindow::mcpLoadLog(const QString &path, int formatIndex, QString *error
 
     QVector<CommFrame> loadedFrames;
     FrameFileIO::setQuiet(true);
-    const bool ok = FrameFileIO::loadFrameFileAs(path, formatIndex, &loadedFrames);
+    bool ok = false;
+    try { ok = FrameFileIO::loadFrameFileAs(path, formatIndex, &loadedFrames); }
+    catch (const std::bad_alloc &)
+    {
+        QVector<CommFrame>().swap(loadedFrames);
+        FrameFileIO::setQuiet(false);
+        *error = tr("Insufficient memory to load the log. The previous capture was not replaced.");
+        return false;
+    }
     FrameFileIO::setQuiet(false);
     if (!ok)
     {
@@ -1091,9 +1101,8 @@ bool MainWindow::mcpLoadLog(const QString &path, int formatIndex, QString *error
     disableAutoRowExpansion();
     ui->canFramesView->scrollToTop();
     model->clearFrames();
-    model->insertFrames(loadedFrames);
+    model->insertFrames(std::move(loadedFrames));
     loadedFileName = name;
-    model->recalcOverwrite();
     ui->lbNumFrames->setText(QString::number(model->rowCount()));
     if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
     markFramesSaved();
@@ -1748,7 +1757,7 @@ void MainWindow::updateFilterList()
     ui->listDirFilters->clear();
     ui->listLengthFilters->clear();
 
-    if (filters->isEmpty()) return;
+    if (filters->isEmpty()) { inhibitFilterUpdate = false; return; }
 
     QMap<int, bool>::const_iterator filterIter;
     for (filterIter = filters->begin(); filterIter != filters->end(); ++filterIter)
@@ -2055,7 +2064,7 @@ void MainWindow::handleCropLog()
     QVector<CommFrame> cropped = src->mid(startIdx, endIdx - startIdx + 1);
 
     model->clearFrames();
-    model->insertFrames(cropped);
+    model->insertFrames(std::move(cropped));
     CANConManager::getInstance()->resetTimeBasis();
     ui->lbNumFrames->setText(QString::number(model->rowCount()));
     bDirty = true;
@@ -2071,7 +2080,15 @@ void MainWindow::handleLoadFile()
 
     QMessageBox::StandardButton confirmDialog;
 
-    bool loadResult = FrameFileIO::loadFrameFile(filename, &tempFrames, &fullPath);
+    bool loadResult = false;
+    try { loadResult = FrameFileIO::loadFrameFile(filename, &tempFrames, &fullPath); }
+    catch (const std::bad_alloc &)
+    {
+        QVector<CommFrame>().swap(tempFrames);
+        QMessageBox::warning(this, tr("Insufficient memory"),
+            tr("The log could not be loaded. The previous capture was not replaced."));
+        return;
+    }
 
     if (!loadResult)
     {
@@ -2090,9 +2107,8 @@ void MainWindow::handleLoadFile()
         disableAutoRowExpansion();
         ui->canFramesView->scrollToTop();
         model->clearFrames();
-        model->insertFrames(tempFrames);
+        model->insertFrames(std::move(tempFrames));
         loadedFileName = filename;
-        model->recalcOverwrite();
         ui->lbNumFrames->setText(QString::number(model->rowCount()));
         if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
         markFramesSaved();
@@ -2202,7 +2218,16 @@ bool MainWindow::loadLogFile(const QString &filename, int fileType, const QStrin
     progress.show();
     
     QVector<CommFrame> loadedFrames;
-    bool loadResult = FrameFileIO::loadFrameFileAs(filename, fileType, &loadedFrames);
+    bool loadResult = false;
+    try { loadResult = FrameFileIO::loadFrameFileAs(filename, fileType, &loadedFrames); }
+    catch (const std::bad_alloc &)
+    {
+        QVector<CommFrame>().swap(loadedFrames);
+        progress.cancel();
+        if (reportFailure) QMessageBox::warning(this, tr("Insufficient memory"),
+            tr("The log could not be loaded. The previous capture was not replaced."));
+        return false;
+    }
     
     progress.cancel();
     
@@ -2230,9 +2255,8 @@ bool MainWindow::loadLogFile(const QString &filename, int fileType, const QStrin
         disableAutoRowExpansion();
         ui->canFramesView->scrollToTop();
         model->clearFrames();
-        model->insertFrames(loadedFrames);
+        model->insertFrames(std::move(loadedFrames));
         loadedFileName = displayName;
-        model->recalcOverwrite();
         ui->lbNumFrames->setText(QString::number(model->rowCount()));
         if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
         markFramesSaved();

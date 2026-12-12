@@ -396,6 +396,22 @@ target_link_libraries(TestDashboard
     Qt6::PrintSupport
 )
 
+###### large-log model import and filtering ######
+add_executable(TestLargeLogMemory
+    test_large_log_memory.cpp
+    ../canframemodel.cpp
+    ../can_structs.cpp
+    ../connections/canconnection.cpp
+    ../connections/canbus.cpp
+    ../dbc/dbchandler.cpp
+    ../dbc/dbc_classes.cpp
+    ../utility.cpp
+)
+target_include_directories(TestLargeLogMemory PRIVATE
+    ${SAVVYCAN_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/../dbc)
+target_link_libraries(TestLargeLogMemory PRIVATE
+    Qt6::Core Qt6::Test Qt6::SerialBus Qt6::Widgets)
+
 # Enable ctest integration
 enable_testing()
 add_test(NAME TestIsoTpHandler COMMAND TestIsoTpHandler)
@@ -405,6 +421,7 @@ add_test(NAME TestObd2Poller COMMAND TestObd2Poller)
 add_test(NAME TestObd2Window COMMAND TestObd2Window)
 add_test(NAME TestObd2Dbc COMMAND TestObd2Dbc)
 add_test(NAME TestFileDialogSplit COMMAND TestFileDialogSplit)
+add_test(NAME TestLargeLogMemory COMMAND TestLargeLogMemory)
 add_test(NAME TestGitHub COMMAND TestGitHub)
 add_test(NAME TestLogNotes COMMAND TestLogNotes)
 add_test(NAME TestLogNotesUi COMMAND TestLogNotesUi)
