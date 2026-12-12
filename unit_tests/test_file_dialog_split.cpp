@@ -19,6 +19,7 @@ private slots:
     void testLogAutodetect();
     void testLogBadIndex();
     void testOfflinePdu256();
+    void testClxDiagnosticPdu();
     void testCANDOFile();
     void testMicrochipBadLengths();
     void testWiresharkBadLengths();
@@ -611,6 +612,57 @@ void TestFileDialogSplit::testOfflinePdu256()
             QCOMPARE(loaded[i].frameId(), frames[i].frameId());
             QCOMPARE(loaded[i].payload(), frames[i].payload());
             if (loaded[i].payload().size() > 64) QVERIFY(!loaded[i].isValid());
+        }
+    }
+}
+
+void TestFileDialogSplit::testClxDiagnosticPdu()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("diagnostic.TXT");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("# Logger type: CL2000\n"
+               "# HW rev: 8.2x\n"
+               "# FW rev: 5.86\n"
+               "# Logger ID: fixture\n"
+               "# Session No.: 1\n"
+               "# Split No.: 1\n"
+               "# Time: 20251111T000000\n"
+               "# Value separator: \";\"\n"
+               "# Time format: 4\n"
+               "# Time separator: \"\"\n"
+               "# Time separator ms: \"\"\n"
+               "# Date separator: \"\"\n"
+               "# Time and date separator: \"T\"\n"
+               "# Bit-rate: 500000\n"
+               "# Silent mode: true\n"
+               "# Cyclic mode: true\n"
+               "Timestamp;Type;ID;Data\n");
+    QList<QByteArray> expected;
+    for (int len : {62, 64, 65, 146, 212, 255, 256, 257})
+    {
+        QByteArray bytes(len, char(0xA5));
+        bytes[0] = char(0x61);
+        bytes[1] = char(0x00);
+        bytes[len-1] = char(0xB6);
+        file.write("11T044646774;0;7E8;" + bytes.toHex().toUpper() + "\n");
+        if (len <= 256) expected.append(bytes);
+    }
+    file.close();
+    for (int index : {22, 0})
+    {
+        QVector<CommFrame> loaded;
+        QVERIFY(FrameFileIO::loadFrameFileAs(path, index, &loaded));
+        QCOMPARE(loaded.size(), expected.size());
+        for (int i = 0; i < loaded.size(); ++i)
+        {
+            QCOMPARE(loaded[i].frameId(), quint32(0x7E8));
+            QCOMPARE(loaded[i].payload(), expected[i]);
+            QVERIFY(loaded[i].isReceived());
+            QVERIFY(!loaded[i].hasExtendedFrameFormat());
+            if (expected[i].size() > 64) QVERIFY(!loaded[i].isValid());
         }
     }
 }

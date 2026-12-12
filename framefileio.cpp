@@ -4899,14 +4899,16 @@ bool FrameFileIO::loadCLX000File(QString filename, QVector<CommFrame>* frames) {
         pattern += valueSeparator;
     }
     if(presentFields.contains("Length")) {
-        pattern += "(?<length>\\d)";
+        pattern += "(?<length>\\d{1,3})";
         pattern += valueSeparator;
     }
     if(presentFields.contains("Data")) {
-        pattern += "(?<data>([a-fA-F\\d]{2}){0,64})";
+        pattern += "(?<data>([a-fA-F\\d]{2}){0,256})";
     }
 
-    QRegularExpression re(pattern);
+    // Match the complete line; never accept a truncated payload prefix.
+    pattern += "\\s*";
+    QRegularExpression re(QRegularExpression::anchoredPattern(pattern));
     re.optimize();
 
     // Parse records.
@@ -4980,6 +4982,12 @@ bool FrameFileIO::loadCLX000File(QString filename, QVector<CommFrame>* frames) {
                 currentFrame.setPayload(QByteArray());
             }
 
+            if (!res.captured("length").isEmpty() &&
+                res.captured("length").toUInt() != unsigned(currentFrame.payload().size()))
+            {
+                foundErrors = true;
+                continue;
+            }
             frames->append(currentFrame);
         } else {
             qDebug() << "Could not parse:" << recordLine;
