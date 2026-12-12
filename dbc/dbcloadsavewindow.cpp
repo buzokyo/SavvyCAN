@@ -86,6 +86,7 @@ QComboBox * DBCLoadSaveWindow::addMatchingCriteriaCombobox(int row)
     item->addItem("Exact");
     item->addItem("J1939");
     item->addItem("GMLAN");
+    item->addItem("Diagnostic PDU (SID + LID)");
     ui->tableFiles->setCellWidget(row, 2, item);
     connect(item, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
         [this](int box_idx) { matchingCriteriaChanged(box_idx); } );

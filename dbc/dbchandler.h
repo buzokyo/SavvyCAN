@@ -9,7 +9,8 @@
     {
         EXACT,
         J1939,
-        GMLAN
+        GMLAN,
+        DIAGNOSTIC_PDU
     } MatchingCriteria_t;
 
 /*

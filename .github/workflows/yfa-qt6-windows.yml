@@ -34,6 +34,18 @@ jobs:
           cmake -B ${{github.workspace}}/build -S ${{github.workspace}} -DCMAKE_BUILD_TYPE=Release -DLIBUSB_INCLUDE_DIR="%VCPKG_INSTALLATION_ROOT%/installed/x64-windows/include/libusb-1.0" -DLIBUSB_LIBRARY="%VCPKG_INSTALLATION_ROOT%/installed/x64-windows/lib/libusb-1.0.lib"
           cmake --build ${{github.workspace}}/build --config Release -j 2
 
+      - name: Diagnostic and OBD DBC regression tests
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cmake -B build-tests -S unit_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-tests --config Release --target TestObd2Dbc -j 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-tests -C Release -R "^TestObd2Dbc$" --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package
         run: |
           mkdir package

@@ -2530,7 +2530,27 @@ DBC_MESSAGE* DBCHandler::findMessage(const CommFrame &frame)
     {
         if (loadedFiles[i]->getAssocBus() == -1 || frame.getBus() == loadedFiles[i]->getAssocBus())
         {
-            DBC_MESSAGE* msg = loadedFiles[i]->messageHandler->findMsgByID(frame.frameId());
+            auto *handler = loadedFiles[i]->messageHandler;
+            DBC_MESSAGE *msg = nullptr;
+            if (handler->getMatchingCriteria() == DIAGNOSTIC_PDU)
+            {
+                // Offline reassembled PDU: no ISO-TP PCI or padding.
+                // The synthetic DBC ID is never assigned to the physical frame.
+                if (!frame.isDataFrame() || frame.isFlexRay() ||
+                    frame.hasExtendedFrameFormat() || frame.frameId() > 0x7FF)
+                    continue;
+                const QByteArray payload = frame.payload();
+                if (payload.size() < 2 || payload.size() > 254) continue;
+                const quint8 sid = quint8(payload[0]);
+                if (sid < 0x40 || sid >= 0x7F) continue;
+                const quint32 key = (frame.frameId() << 16) |
+                    (quint32(sid) << 8) | quint8(payload[1]);
+                msg = handler->findMsgByID(key);
+                if (msg && (!msg->extendedID || msg->len != unsigned(payload.size())))
+                    msg = nullptr;
+            }
+            else
+                msg = handler->findMsgByID(frame.frameId());
             if (msg != nullptr) return msg;
         }
     }

@@ -9,6 +9,7 @@ class TestObd2Dbc : public QObject
 
 private slots:
     void testNames();
+    void testDiagnosticPduMatching();
     void testStartBits();
     void testLoads();
     void testEveryFieldDecodesLikeTheTable();
@@ -303,6 +304,76 @@ void TestObd2Dbc::testSupportedPidBitmaps()
     QCOMPARE(y, double(0xBE1FA813u));
     QVERIFY(!msg->sigHandler->findSignalByName("PID_20_SupportedPids")->isSignalInMessage(frame));
     QVERIFY(!msg->sigHandler->findSignalByName("PID_0C_EngineSpeed")->isSignalInMessage(frame));
+}
+
+void TestObd2Dbc::testDiagnosticPduMatching()
+{
+    auto *handler = DBCHandler::getReference();
+    handler->removeAllFiles();
+    const QString path = dir.filePath("diagnostic_fixture.dbc");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    // Synthetic fixture only; no private database or captured data.
+    const QByteArray dbc =
+        "VERSION \"fixture\"\nNS_ :\nBS_:\nBU_: ECU Tester\n"
+        "BO_ 2254594312 AWD_6108: 62 ECU\n"
+        " SG_ Value : 87|16@0+ (0.25,0) [0|16383.75] \"rpm\" Tester\n"
+        "BO_ 2254592650 AWD_5A8A: 18 ECU\n"
+        " SG_ Value : 23|8@0+ (1,0) [0|255] \"\" Tester\n"
+        "BO_ 2254594499 AWD_61C3: 212 ECU\n"
+        " SG_ Tail : 1695|8@0+ (1,0) [0|255] \"\" Tester\n";
+    QCOMPARE(file.write(dbc), qint64(dbc.size()));
+    file.close();
+    auto *loaded = handler->loadDBCFile(path);
+    QVERIFY(loaded);
+    loaded->setAssocBus(2);
+    auto makeFrame = [](quint32 id, quint8 sid, quint8 lid, int length) {
+        CommFrame frame;
+        frame.setFrameId(id);
+        frame.setBus(2);
+        QByteArray bytes(length, char(0));
+        if (length > 0) bytes[0] = char(sid);
+        if (length > 1) bytes[1] = char(lid);
+        frame.setPayload(bytes);
+        return frame;
+    };
+    auto normal = makeFrame(0x662, 0x61, 0x08, 62);
+    QVERIFY(!handler->findMessage(normal));
+    loaded->messageHandler->setMatchingCriteria(DIAGNOSTIC_PDU);
+    auto *msg = handler->findMessage(normal);
+    QVERIFY(msg);
+    QCOMPARE(msg->ID, quint32(0x06626108));
+    QCOMPARE(normal.frameId(), quint32(0x662));
+    QCOMPARE(normal.payload().size(), 62);
+    auto *identity = handler->findMessage(makeFrame(0x662, 0x5A, 0x8A, 18));
+    QVERIFY(identity);
+    QCOMPARE(identity->ID, quint32(0x06625A8A));
+    auto longFrame = makeFrame(0x662, 0x61, 0xC3, 212);
+    auto bytes = longFrame.payload();
+    bytes[211] = char(0xA5);
+    longFrame.setPayload(bytes);
+    auto *longMsg = handler->findMessage(longFrame);
+    QVERIFY(longMsg);
+    QCOMPARE(longMsg->len, 212u);
+    auto *tail = longMsg->sigHandler->findSignalByName("Tail");
+    QVERIFY(tail);
+    double value = 0;
+    QVERIFY(tail->processAsDouble(longFrame, value));
+    QCOMPARE(value, 165.0);
+    QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x08, 61)));
+    QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x08, 63)));
+    QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x09, 62)));
+    QVERIFY(!handler->findMessage(makeFrame(0x662, 0x7F, 0x21, 3)));
+    QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x08, 1)));
+    QVERIFY(!handler->findMessage(makeFrame(0x663, 0x61, 0x08, 62)));
+    normal.setBus(1);
+    QVERIFY(!handler->findMessage(normal));
+    loaded->setAssocBus(-1);
+    QVERIFY(handler->findMessage(normal));
+    normal.setExtendedFrameFormat(true);
+    QVERIFY(!handler->findMessage(normal));
+    QVERIFY(handler->findMessage(quint32(0x06626108)));
+    handler->removeAllFiles();
 }
 
 QTEST_MAIN(TestObd2Dbc)
