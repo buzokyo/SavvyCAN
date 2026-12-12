@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: yfa-qt6-windows
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   buildwindows:
     name: Windows x64
