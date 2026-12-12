@@ -46,10 +46,25 @@ jobs:
           ctest --test-dir build-tests -C Release -R "^Test(Obd2Dbc|FileDialogSplit)$" --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Graph cursor lifetime regression
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cmake -B build-graph-tests -S unit_tests/graph_cursor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-graph-tests --config Release -j 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-graph-tests -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package
         run: |
           mkdir package
           copy "build/release/SavvyCAN.exe" package/
+          if (!(Test-Path "build/release/SavvyCAN.pdb")) { throw "Missing matching SavvyCAN.pdb" }
+          copy "build/release/SavvyCAN.pdb" package/
+          git rev-parse HEAD | Set-Content package/build-commit.txt
           copy "build/release/candle_api.dll" package/
           mkdir package/help
           copy  translations/*.qm package/translations/

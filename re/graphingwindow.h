@@ -10,6 +10,7 @@
 #include <QDialog>
 #include <QHBoxLayout>
 #include <QMenuBar>
+#include <QPointer>
 
 namespace Ui {
 class GraphingWindow;
@@ -106,8 +107,8 @@ private:
     QList<GraphParams> graphParams;
     QPen selectedPen;
     QCPSelectionDecorator *selDecorator;
-    QCPItemText *locationText;
-    QCPItemTracer *itemTracer;
+    QPointer<QCPItemText> locationText;
+    QPointer<QCPItemTracer> itemTracer;
     bool needScaleSetup; //do we need to set x,y graphing extents?
     bool useOpenGL;
     bool followGraphEnd;

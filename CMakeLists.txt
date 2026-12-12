@@ -266,6 +266,14 @@ endif()
 
 set_debug_sanitizer_options(SavvyCAN)
 
+# Retain optimized Windows builds, but generate matching debugger symbols.
+if(MSVC)
+    target_compile_options(SavvyCAN PRIVATE "$<$<CONFIG:Release>:/Zi>")
+    target_link_options(SavvyCAN PRIVATE "$<$<CONFIG:Release>:/DEBUG:FULL>"
+                                        "$<$<CONFIG:Release>:/OPT:REF>"
+                                        "$<$<CONFIG:Release>:/OPT:ICF>")
+endif()
+
 target_link_libraries(SavvyCAN PRIVATE
     Qt6::Core
     Qt6::Gui

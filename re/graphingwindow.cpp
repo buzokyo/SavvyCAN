@@ -1,4 +1,5 @@
 #include "graphingwindow.h"
+#include "graphcursor.h"
 #include "ui_graphingwindow.h"
 #include "plottheme.h"
 #include "newgraphdialog.h"
@@ -56,17 +57,7 @@ GraphingWindow::GraphingWindow(const QVector<CommFrame> *frames, QWidget *parent
     ui->graphingView->legend->setSelectedFont(legendSelectedFont);
     ui->graphingView->legend->setSelectableParts(QCPLegend::spItems); // legend box shall not be selectable, only legend items
 
-    locationText = new QCPItemText(ui->graphingView);
-    locationText->position->setType(QCPItemPosition::ptAxisRectRatio);
-    locationText->position->setCoords(QPointF(0.16, 0.03));
-    locationText->setText("X: 0  Y: 0");
-    locationText->setFont(legendSelectedFont);
-
-    itemTracer = new QCPItemTracer(ui->graphingView);
-    itemTracer->setInterpolating(true);
-    itemTracer->setVisible(false); //no graph selected yet
-    itemTracer->setStyle(QCPItemTracer::tsCircle);
-    itemTracer->setSize(20);
+    GraphCursor::ensure(ui->graphingView, locationText, itemTracer, legendSelectedFont);
 
     // connect slot that ties some axis selections together (especially opposite axes):
     connect(ui->graphingView, SIGNAL(selectionChangedByUser()), this, SLOT(selectionChanged()));
@@ -193,6 +184,7 @@ void GraphingWindow::updatedFrames(int numFrames)
         //removeAllGraphs();
         //now instead of removing the graphs regenerate them which will blank them out but leave them there in case
         //more traffic that matches comes in or someone otherwise loads more data
+        GraphCursor::reset(locationText, itemTracer);
         ui->graphingView->clearGraphs(); //temporarily remove the graphs from the graph view
         for (int i = 0; i < graphParams.count(); i++)
         {
@@ -205,6 +197,7 @@ void GraphingWindow::updatedFrames(int numFrames)
     {
         //there shouldn't be any need to actually remove the graphs.
         //regenerate them instead
+        GraphCursor::reset(locationText, itemTracer);
         ui->graphingView->clearGraphs(); //temporarily remove the graphs from the graph view
         //needScaleSetup = true;
         for (int i = 0; i < graphParams.count(); i++)
@@ -268,28 +261,33 @@ void GraphingWindow::plottableClick(QCPAbstractPlottable* plottable, int dataIdx
     Q_UNUSED(dataIdx);
     qDebug() << "plottableClick";
     double x, y;
-    QCPGraph *graph = reinterpret_cast<QCPGraph *>(plottable);
+    QCPGraph *graph = qobject_cast<QCPGraph *>(plottable);
+    if (!graph || !event || !graph->keyAxis() || !graph->valueAxis()) return;
     graph->pixelsToCoords(event->position(), x, y);
-    locationText->setText("X: " + QString::number(x, 'f', 3) + " Y: " + QString::number(y, 'f', 3));
+    GraphCursor::ensure(ui->graphingView, locationText, itemTracer,
+                        ui->graphingView->legend->selectedFont());
+    GraphCursor::updateText(locationText, x, y);
 }
 
 void GraphingWindow::plottableDoubleClick(QCPAbstractPlottable* plottable, int dataIdx, QMouseEvent* event)
 {
     Q_UNUSED(dataIdx);
     qDebug() << "plottableDoubleClick";
+    QPointer<QCPGraph> graph(qobject_cast<QCPGraph *>(plottable));
+    if (!graph || !event || !graph->keyAxis() || !graph->valueAxis() || !graph->dataCount()) return;
     int id = 0;
     //apply transforms to get the X axis value where we double clicked
-    double coord = plottable->keyAxis()->pixelToCoord(event->position().x());
+    double coord = graph->keyAxis()->pixelToCoord(event->position().x());
     id = plottable->property("id").toInt();
     if (Utility::timeStyle == TS_SECONDS) emit sendCenterTimeID(id, coord);
     else emit sendCenterTimeID(id, coord / 1000000.0);
 
-    double x, y;
-    QCPGraph *graph = reinterpret_cast<QCPGraph *>(plottable);
-    graph->pixelsToCoords(event->position(), x, y);
-    x = ui->graphingView->xAxis->pixelToCoord(event->position().x());
-
-    itemTracer->setGraph(graph);
+    // A connected slot may have removed the graph synchronously.
+    if (!graph || !graph->dataCount()) return;
+    const double x = ui->graphingView->xAxis->pixelToCoord(event->position().x());
+    GraphCursor::ensure(ui->graphingView, locationText, itemTracer,
+                        ui->graphingView->legend->selectedFont());
+    itemTracer->setGraph(graph.data());
     itemTracer->setVisible(true);
     itemTracer->setInterpolating(true);
     itemTracer->setGraphKey(x);
@@ -592,6 +590,8 @@ void GraphingWindow::removeSelectedGraph()
             }
         }
 
+        if (idx < 0) return;
+        GraphCursor::reset(locationText, itemTracer);
         foreach (QCPItemBracket* brk, graphParams[idx].brackets)
         {
             ui->graphingView->removeItem(brk);
@@ -647,8 +647,8 @@ void GraphingWindow::removeAllGraphs()
                                   QMessageBox::Yes|QMessageBox::No);
     if (confirmDialog == QMessageBox::Yes)
     {
-        ui->graphingView->clearGraphs();
-        ui->graphingView->clearItems();
+        GraphCursor::clear(ui->graphingView, locationText, itemTracer);
+        markerItems.clear(); // clear() deleted all non-cursor items, including markers
         graphParams.clear();
         needScaleSetup = true;
         drawLogMarkers(); //the markers belong to the log, not to the graphs (this also replots)
@@ -1355,6 +1355,7 @@ void GraphingWindow::showParamsDialog(int idx = -1)
     {
         if (idx > -1) //if there was an existing graph then delete it
         {
+            GraphCursor::reset(locationText, itemTracer);
             graphParams.removeAt(idx);
             ui->graphingView->removeGraph(idx);
         }
