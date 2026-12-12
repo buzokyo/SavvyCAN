@@ -225,7 +225,7 @@ void GraphingWindow::updatedFrames(int numFrames)
             for (int i = modelFrames->count() - numFrames; i < modelFrames->count(); i++)
             {
                 thisFrame = modelFrames->at(i);
-                if ( graphParams[j].ID == thisFrame.frameId() && ( (graphParams[j].bus == -1) || (graphParams[j].bus == thisFrame.getBus()) ) && ( (graphParams[j].frameLen == -1) || (graphParams[j].frameLen == thisFrame.payload().length()) ) )
+                if ( dbcHandler->matchesGraphFrame(thisFrame, graphParams[j].ID, graphParams[j].associatedSignal ? graphParams[j].associatedSignal->parentMessage : nullptr) && ( (graphParams[j].bus == -1) || (graphParams[j].bus == thisFrame.getBus()) ) && ( (graphParams[j].frameLen == -1) || (graphParams[j].frameLen == thisFrame.payload().length()) ) )
                 {
                     //a multiplexed signal is only in the frames carrying its multiplexor value (as createGraph checks)
                     if (graphParams[j].associatedSignal && !graphParams[j].associatedSignal->isSignalInMessage(thisFrame)) continue;
@@ -1404,7 +1404,11 @@ void GraphingWindow::appendToGraph(GraphParams &params, CommFrame &frame, QVecto
         if (params.associatedSignal)
         {
             //if for some reason the processAsDouble fails we'll fall back on manual approach
-            if (!params.associatedSignal->processAsDouble(frame, yVal)) yVal = (tempVal * params.scale) + params.bias;
+            if (!params.associatedSignal->processAsDouble(frame, yVal))
+            {
+                if (dbcHandler->isDiagnosticMessage(params.associatedSignal->parentMessage)) return;
+                yVal = (tempVal * params.scale) + params.bias;
+            }
         }
         else yVal = (tempVal * params.scale) + params.bias;
 
@@ -1482,7 +1486,7 @@ void GraphingWindow::createGraph(GraphParams &params, bool createGraphParam)
     for (int i = 0; i < modelFrames->count(); i++)
     {
         CommFrame thisFrame = modelFrames->at(i);
-        if ( (thisFrame.frameId() == params.ID) && thisFrame.isDataFrame()
+        if ( (dbcHandler->matchesGraphFrame(thisFrame, params.ID, params.associatedSignal ? params.associatedSignal->parentMessage : nullptr)) && thisFrame.isDataFrame()
             &&  ( ( params.bus == -1) ||  (params.bus == thisFrame.getBus()) )
             &&  ( ( params.frameLen == -1) ||  (params.frameLen == thisFrame.payload().length()) ) ) frameCache.append(thisFrame);
     }
@@ -1490,7 +1494,8 @@ void GraphingWindow::createGraph(GraphParams &params, bool createGraphParam)
     //to fix weirdness where a graph that has no data won't be able to be edited, selected, or deleted properly
     //we'll check for the condition that there is nothing to graph and add a single dummy frame to the cache
     //that has all data bytes = 0. This allows the graph to be edited and deleted. No idea why you can't otherwise.
-    if (frameCache.count() == 0)
+    const bool diagnostic = params.associatedSignal && dbcHandler->isDiagnosticMessage(params.associatedSignal->parentMessage);
+    if (frameCache.count() == 0 && !diagnostic)
     {
         CommFrame dummy;
         dummy.setFrameId(params.ID);
@@ -1501,7 +1506,7 @@ void GraphingWindow::createGraph(GraphParams &params, bool createGraphParam)
     }
 
     int numEntries = frameCache.count() / params.stride;
-    if (numEntries < 1) numEntries = 1; //could happen if stride is larger than frame count
+    if (numEntries < 1 && !frameCache.isEmpty()) numEntries = 1; //could happen if stride is larger than frame count
 
     params.x.clear();
     params.y.clear();
@@ -1537,7 +1542,10 @@ void GraphingWindow::createGraph(GraphParams &params, bool createGraphParam)
         {
             //if for some reason the processAsDouble fails we'll fall back on manual approach
             if (!params.associatedSignal->processAsDouble(frameCache[k], y))
+            {
+                if (diagnostic) continue;
                 y = (tempVal * params.scale) + params.bias;
+            }
         }
         else y = (tempVal * params.scale) + params.bias;
 
@@ -1628,7 +1636,7 @@ void GraphingWindow::createGraph(GraphParams &params, bool createGraphParam)
         params.lastBracket = bracket;
     }
 
-    if (numEntries == 0)
+    if (params.x.isEmpty())
     {
         yminval = -128.0;
         ymaxval = 128.0;

@@ -38,6 +38,7 @@ class DBCMessageHandler: public QObject
     Q_OBJECT
 public:
     DBC_MESSAGE *findMsgByID(quint32 id);
+    DBC_MESSAGE *findMsgForFrame(const CommFrame &frame);
     DBC_MESSAGE *findMsgByName(QString name);
     DBC_MESSAGE *findMsgByPartialName(QString name);
     QList<DBC_MESSAGE*> findMsgsByNode(DBC_NODE *node);
@@ -135,6 +136,8 @@ public:
     void removeAllFiles();
     void swapFiles(int pos1, int pos2);
     DBC_MESSAGE* findMessage(const CommFrame &frame);
+    bool isDiagnosticMessage(const DBC_MESSAGE *message);
+    bool matchesGraphFrame(const CommFrame &frame, quint32 id, const DBC_MESSAGE *message);
     DBC_MESSAGE* findMessage(const QString msgName);
     DBC_MESSAGE* findMessage(const QString msgName, const QString fullyQualifiedNodeName);
     DBC_MESSAGE* findMessage(const QString msgName, const QString nodeName, const QString fileNameNoExt);

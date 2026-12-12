@@ -318,6 +318,8 @@ void TestObd2Dbc::testDiagnosticPduMatching()
         "VERSION \"fixture\"\nNS_ :\nBS_:\nBU_: ECU Tester\n"
         "BO_ 2254594312 AWD_6108: 62 ECU\n"
         " SG_ Value : 87|16@0+ (0.25,0) [0|16383.75] \"rpm\" Tester\n"
+        "BO_ 2254594313 AWD_6109: 62 ECU\n"
+        " SG_ Value : 87|16@0+ (0.25,0) [0|16383.75] \"rpm\" Tester\n"
         "BO_ 2254592650 AWD_5A8A: 18 ECU\n"
         " SG_ Value : 23|8@0+ (1,0) [0|255] \"\" Tester\n"
         "BO_ 2254594499 AWD_61C3: 212 ECU\n"
@@ -362,11 +364,20 @@ void TestObd2Dbc::testDiagnosticPduMatching()
     QCOMPARE(value, 165.0);
     QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x08, 61)));
     QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x08, 63)));
-    QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x09, 62)));
+    auto other = makeFrame(0x662, 0x61, 0x09, 62);
+    QVERIFY(handler->findMessage(other));
+    QVERIFY(handler->matchesGraphFrame(normal, msg->ID, msg));
+    QVERIFY(!handler->matchesGraphFrame(other, msg->ID, msg));
+    QVERIFY(!handler->matchesGraphFrame(makeFrame(0x662, 0x61, 0x08, 61), msg->ID, msg));
+    QVERIFY(!handler->matchesGraphFrame(normal, identity->ID, msg));
+    QVERIFY(handler->matchesGraphFrame(normal, 0x662, nullptr));
+    QVERIFY(!handler->matchesGraphFrame(normal, 0x663, nullptr));
+    QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x0A, 62)));
     QVERIFY(!handler->findMessage(makeFrame(0x662, 0x7F, 0x21, 3)));
     QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x08, 1)));
     QVERIFY(!handler->findMessage(makeFrame(0x663, 0x61, 0x08, 62)));
     normal.setBus(1);
+    QVERIFY(!handler->matchesGraphFrame(normal, msg->ID, msg));
     QVERIFY(!handler->findMessage(normal));
     loaded->setAssocBus(-1);
     QVERIFY(handler->findMessage(normal));

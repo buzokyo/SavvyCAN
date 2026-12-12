@@ -1614,7 +1614,21 @@ void MainWindow::setupSendToLatestGraphWindow()
     GraphParams param;
     QString signalName = getSignalNameFromPosition(contextMenuPosition);
     param.ID = getMessageIDFromPosition(contextMenuPosition);
-    DBC_MESSAGE *msg = dbcHandler->findMessage(param.ID);
+    const QModelIndex clicked = ui->canFramesView->indexAt(contextMenuPosition);
+    const auto *proxy = qobject_cast<QSortFilterProxyModel *>(ui->canFramesView->model());
+    const QModelIndex source = proxy ? proxy->mapToSource(clicked) : QModelIndex();
+    const auto *frames = model->getFilteredListReference();
+    DBC_MESSAGE *msg = nullptr;
+    if (source.isValid() && source.row() < frames->size())
+    {
+        const CommFrame &frame = frames->at(source.row());
+        msg = dbcHandler->findMessage(frame);
+        if (dbcHandler->isDiagnosticMessage(msg))
+        {
+            param.ID = msg->ID;
+            param.bus = frame.getBus();
+        }
+    }
     if(msg)
     {
         DBC_SIGNAL *sig = msg->sigHandler->findSignalByName(signalName);

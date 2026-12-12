@@ -2524,33 +2524,66 @@ void DBCHandler::swapFiles(int pos1, int pos2)
  * interpret that frame for you.
  * Returns nullptr if there is no message definition that matches.
 */
+DBC_MESSAGE* DBCMessageHandler::findMsgForFrame(const CommFrame &frame)
+{
+    if (getMatchingCriteria() != DIAGNOSTIC_PDU)
+        return findMsgByID(frame.frameId());
+
+    // Offline reassembled PDU: no ISO-TP PCI or padding.
+    // The synthetic DBC ID is never assigned to the physical frame.
+    if (!frame.isDataFrame() || frame.isFlexRay() ||
+        frame.hasExtendedFrameFormat() || frame.frameId() > 0x7FF)
+        return nullptr;
+    const QByteArray payload = frame.payload();
+    if (payload.size() < 2 || payload.size() > 254) return nullptr;
+    const quint8 sid = quint8(payload[0]);
+    if (sid < 0x40 || sid >= 0x7F) return nullptr;
+    const quint32 key = (frame.frameId() << 16) |
+        (quint32(sid) << 8) | quint8(payload[1]);
+    auto *msg = findMsgByID(key);
+    return msg && msg->extendedID && msg->len == unsigned(payload.size()) ? msg : nullptr;
+}
+
+bool DBCHandler::isDiagnosticMessage(const DBC_MESSAGE *message)
+{
+    if (!message) return false;
+    for (auto *file : loadedFiles)
+    {
+        auto *handler = file->messageHandler;
+        if (handler->getMatchingCriteria() == DIAGNOSTIC_PDU &&
+            handler->findMsgByID(message->ID) == message)
+            return true;
+    }
+    return false;
+}
+
+bool DBCHandler::matchesGraphFrame(const CommFrame &frame, quint32 id, const DBC_MESSAGE *message)
+{
+    // A DBC-selected diagnostic graph is bound to a particular definition,
+    // including its owning file's bus, not to a physical arbitration ID.
+    if (message && isDiagnosticMessage(message))
+    {
+        if (id != message->ID) return false;
+        for (auto *file : loadedFiles)
+        {
+            auto *handler = file->messageHandler;
+            if (handler->getMatchingCriteria() != DIAGNOSTIC_PDU ||
+                handler->findMsgByID(id) != message) continue;
+            return (file->getAssocBus() == -1 || file->getAssocBus() == frame.getBus()) &&
+                handler->findMsgForFrame(frame) == message;
+        }
+        return false;
+    }
+    return frame.frameId() == id;
+}
+
 DBC_MESSAGE* DBCHandler::findMessage(const CommFrame &frame)
 {
     for(int i = 0; i < loadedFiles.count(); i++)
     {
         if (loadedFiles[i]->getAssocBus() == -1 || frame.getBus() == loadedFiles[i]->getAssocBus())
         {
-            auto *handler = loadedFiles[i]->messageHandler;
-            DBC_MESSAGE *msg = nullptr;
-            if (handler->getMatchingCriteria() == DIAGNOSTIC_PDU)
-            {
-                // Offline reassembled PDU: no ISO-TP PCI or padding.
-                // The synthetic DBC ID is never assigned to the physical frame.
-                if (!frame.isDataFrame() || frame.isFlexRay() ||
-                    frame.hasExtendedFrameFormat() || frame.frameId() > 0x7FF)
-                    continue;
-                const QByteArray payload = frame.payload();
-                if (payload.size() < 2 || payload.size() > 254) continue;
-                const quint8 sid = quint8(payload[0]);
-                if (sid < 0x40 || sid >= 0x7F) continue;
-                const quint32 key = (frame.frameId() << 16) |
-                    (quint32(sid) << 8) | quint8(payload[1]);
-                msg = handler->findMsgByID(key);
-                if (msg && (!msg->extendedID || msg->len != unsigned(payload.size())))
-                    msg = nullptr;
-            }
-            else
-                msg = handler->findMsgByID(frame.frameId());
+            DBC_MESSAGE *msg = loadedFiles[i]->messageHandler->findMsgForFrame(frame);
             if (msg != nullptr) return msg;
         }
     }
