@@ -41,9 +41,9 @@ jobs:
         run: |
           cmake -B build-tests -S unit_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-tests --config Release --target TestObd2Dbc -j 2
+          cmake --build build-tests --config Release --target TestObd2Dbc TestFileDialogSplit -j 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build-tests -C Release -R "^TestObd2Dbc$" --output-on-failure --no-tests=error
+          ctest --test-dir build-tests -C Release -R "^Test(Obd2Dbc|FileDialogSplit)$" --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package

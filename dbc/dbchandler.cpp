@@ -2535,11 +2535,19 @@ DBC_MESSAGE* DBCMessageHandler::findMsgForFrame(const CommFrame &frame)
         frame.hasExtendedFrameFormat() || frame.frameId() > 0x7FF)
         return nullptr;
     const QByteArray payload = frame.payload();
-    if (payload.size() < 2 || payload.size() > 254) return nullptr;
+    if (payload.size() < 2 || payload.size() > 256) return nullptr;
     const quint8 sid = quint8(payload[0]);
     if (sid < 0x40 || sid >= 0x7F) return nullptr;
-    const quint32 key = (frame.frameId() << 16) |
-        (quint32(sid) << 8) | quint8(payload[1]);
+    quint32 key;
+    if (sid == 0x62)
+    {
+        if (payload.size() < 3) return nullptr;
+        // SID 62 uses the separate YFA namespace with a full big-endian DID.
+        key = 0x10000000u | (frame.frameId() << 16) |
+            (quint32(quint8(payload[1])) << 8) | quint8(payload[2]);
+    }
+    else
+        key = (frame.frameId() << 16) | (quint32(sid) << 8) | quint8(payload[1]);
     auto *msg = findMsgByID(key);
     return msg && msg->extendedID && msg->len == unsigned(payload.size()) ? msg : nullptr;
 }

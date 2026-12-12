@@ -18,6 +18,7 @@ private slots:
     void testOtherToolLogs();
     void testLogAutodetect();
     void testLogBadIndex();
+    void testOfflinePdu256();
     void testCANDOFile();
     void testMicrochipBadLengths();
     void testWiresharkBadLengths();
@@ -576,6 +577,42 @@ void TestFileDialogSplit::testDbcBadIndex()
     QCOMPARE(handler->getFileCount(), 1);
 
     handler->removeAllFiles();
+}
+
+void TestFileDialogSplit::testOfflinePdu256()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVector<CommFrame> frames;
+    for (int len : {62, 212, 255, 256})
+    {
+        CommFrame frame;
+        frame.setFrameId(0x662);
+        frame.setReceived(true);
+        frame.setBus(0);
+        QByteArray bytes(len, char(0));
+        bytes[0] = char(0x61);
+        bytes[1] = char(0xFE);
+        bytes[len-1] = char(0xA5);
+        frame.setPayload(bytes);
+        frame.setTimeStamp(CommFrame::TimeStamp(0, 1000000 + len));
+        if (len > 64) QVERIFY(!frame.isValid());
+        frames.append(frame);
+    }
+    for (int saveIndex : {0, 1}) // native CSV and CRTD TXT
+    {
+        QString name = dir.filePath(QString("pdu_%1").arg(saveIndex));
+        QVERIFY(FrameFileIO::saveFrameFileAs(name, saveIndex, &frames));
+        QVector<CommFrame> loaded;
+        QVERIFY(FrameFileIO::loadFrameFileAs(name, saveIndex + 1, &loaded));
+        QCOMPARE(loaded.size(), frames.size());
+        for (int i = 0; i < loaded.size(); ++i)
+        {
+            QCOMPARE(loaded[i].frameId(), frames[i].frameId());
+            QCOMPARE(loaded[i].payload(), frames[i].payload());
+            if (loaded[i].payload().size() > 64) QVERIFY(!loaded[i].isValid());
+        }
+    }
 }
 
 QTEST_MAIN(TestFileDialogSplit)

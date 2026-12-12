@@ -310,8 +310,8 @@ public:
         uint64_t result = 0;
         int bit = 0;
 
-        int maxBytes = (startBit + sigSize) / 8;
-        if (data.size() < maxBytes) return 0; //if signal extends past the end of data then abort
+        if (startBit < 0 || startBit >= 2048 || sigSize < 1 || sigSize > 64) return 0;
+        // Bounds are checked for each traversed bit, including Motorola byte transitions.
 
         if (littleEndian)
         {
@@ -342,12 +342,13 @@ public:
             bit = startBit;
             for (int bitpos = 0; bitpos < sigSize; bitpos++)
             {
-                if (bit < 2048) { //up to 256 bytes: CAN FD (64) and FlexRay (cycle count + 254)
+                if (bit >= 0 && bit < 2048) { //up to 256 bytes in offline records
                     int bytePos = bit / 8;
                     if (bytePos >= data.length()) return 0; //error!
                     if (data[bit / 8] & (1 << (bit % 8)))
                         result += (1ULL << bitpos);
                 }
+                else return 0;
                 bit++;
             }
 
@@ -357,13 +358,14 @@ public:
             bit = startBit;
             for (int bitpos = 0; bitpos < sigSize; bitpos++)
             {
-                if (bit < 2048) { //up to 256 bytes: CAN FD (64) and FlexRay (cycle count + 254)
+                if (bit >= 0 && bit < 2048) { //up to 256 bytes in offline records
                     int bytePos = bit / 8;
                     if (bytePos >= data.length()) return 0; //error!
                     if (data[bit / 8] & (1 << (bit % 8)))
                         result += (1ULL << (sigSize - bitpos - 1));
                 }
 
+                else return 0;
                 if ((bit % 8) == 0)
                     bit += 15;
                 else bit--;

@@ -2505,14 +2505,16 @@ bool FrameFileIO::loadNativeCSVFile(QString filename, QVector<CommFrame>* frames
                     else thisFrame.setReceived(false);
                     thisFrame.setBus(tokens[4].toInt());
                     int lng = tokens[5].toInt();
-                    if (lng > 1 + CommFrame::FLEXRAY_MAX_PAYLOAD) lng = 1 + CommFrame::FLEXRAY_MAX_PAYLOAD;
+                    // Offline diagnostic PDUs can use up to 256 bytes. Never truncate.
+                    if (lng > 256) { foundErrors = true; continue; }
                     if (lng < 0) lng = 0;
-                    if (lng + 6 > tokens.length()) lng = tokens.length() - 6;
+                    if (lng + 6 > tokens.length()) { foundErrors = true; continue; }
                     //flags column after the max(8, LEN) data columns: "FD", "FD+BRS", ... or "FR" for FlexRay
                     //(empty for classic CAN). More than 8 bytes is CAN FD unless the row says FlexRay.
                     int flagsIdx = 6 + qMax(8, lng);
                     QByteArray flags = (flagsIdx < tokens.length()) ? tokens[flagsIdx].trimmed().toUpper() : QByteArray();
                     const bool flexRay = (flags == "FR" || flags.startsWith("FR+"));
+                    if (flexRay && lng > 1 + CommFrame::FLEXRAY_MAX_PAYLOAD) { foundErrors = true; continue; }
                     thisFrame.clearFlexRayInfo();
                     if (flexRay)
                     {
@@ -2520,7 +2522,8 @@ bool FrameFileIO::loadNativeCSVFile(QString filename, QVector<CommFrame>* frames
                         if (flags.contains("+NULL")) thisFrame.setFlexRayNullFrame(true);
                         if (flags.contains("+CRCERR")) thisFrame.setFlexRayCrcStatus(true, false);
                     }
-                    else if (lng > 64) lng = 64; //CAN FD frames carry up to 64 bytes
+                    // Long non-FlexRay records are offline PDUs, not valid wire CAN FD frames.
+                    // Keep their full payload; CommFrame::isValid() still enforces the wire limit.
                     QByteArray bytes(lng, 0);
                     for (int c = 0; c < lng; c++) bytes[c] = 0;
                     for (int d = 0; d < lng; d++)

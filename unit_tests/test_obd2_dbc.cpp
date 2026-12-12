@@ -323,7 +323,12 @@ void TestObd2Dbc::testDiagnosticPduMatching()
         "BO_ 2254592650 AWD_5A8A: 18 ECU\n"
         " SG_ Value : 23|8@0+ (1,0) [0|255] \"\" Tester\n"
         "BO_ 2254594499 AWD_61C3: 212 ECU\n"
-        " SG_ Tail : 1695|8@0+ (1,0) [0|255] \"\" Tester\n";
+        " SG_ Tail : 1695|8@0+ (1,0) [0|255] \"\" Tester\n"
+        "BO_ 2254594558 Test_256: 256 ECU\n"
+        " SG_ TailBE : 2047|8@0+ (1,0) [0|255] \"\" Tester\n"
+        " SG_ TailLE : 2040|8@1+ (1,0) [0|255] \"\" Tester\n"
+        "BO_ 2539720704 Test_DID: 256 ECU\n"
+        " SG_ Tail : 2047|8@0+ (1,0) [0|255] \"\" Tester\n";
     QCOMPARE(file.write(dbc), qint64(dbc.size()));
     file.close();
     auto *loaded = handler->loadDBCFile(path);
@@ -362,6 +367,35 @@ void TestObd2Dbc::testDiagnosticPduMatching()
     double value = 0;
     QVERIFY(tail->processAsDouble(longFrame, value));
     QCOMPARE(value, 165.0);
+    auto full = makeFrame(0x662, 0x61, 0xFE, 256);
+    auto fullBytes = full.payload();
+    fullBytes[255] = char(0xB6);
+    full.setPayload(fullBytes);
+    auto *fullMsg = handler->findMessage(full);
+    QVERIFY(fullMsg);
+    QVERIFY(handler->matchesGraphFrame(full, fullMsg->ID, fullMsg));
+    for (const QString name : {QString("TailBE"), QString("TailLE")})
+    {
+        auto *signal = fullMsg->sigHandler->findSignalByName(name);
+        QVERIFY(signal);
+        QVERIFY(signal->processAsDouble(full, value));
+        QCOMPARE(value, 182.0);
+    }
+    QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0xFE, 257)));
+    auto did = makeFrame(0x761, 0x62, 0x10, 256);
+    auto didBytes = did.payload();
+    didBytes[255] = char(0xC7);
+    did.setPayload(didBytes);
+    auto *didMsg = handler->findMessage(did);
+    QVERIFY(didMsg);
+    QCOMPARE(didMsg->ID, quint32(0x17611000));
+    QVERIFY(handler->matchesGraphFrame(did, didMsg->ID, didMsg));
+    QVERIFY(didMsg->sigHandler->findSignalByName("Tail")->processAsDouble(did, value));
+    QCOMPARE(value, 199.0);
+    didBytes[2] = char(1);
+    did.setPayload(didBytes);
+    QVERIFY(!handler->findMessage(did));
+    QVERIFY(!handler->findMessage(makeFrame(0x761, 0x62, 0x10, 2)));
     QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x08, 61)));
     QVERIFY(!handler->findMessage(makeFrame(0x662, 0x61, 0x08, 63)));
     auto other = makeFrame(0x662, 0x61, 0x09, 62);

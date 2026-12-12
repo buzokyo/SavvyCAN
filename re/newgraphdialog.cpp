@@ -428,7 +428,7 @@ void NewGraphDialog::loadSignals(int idx)
 void NewGraphDialog::bitfieldClicked(int bit)
 {
     qDebug() << "Clicked bit: " << bit;
-    startBit = bit;
+    startBit = (startBit / 64) * 64 + bit;
     ui->txtStartBit->blockSignals(true);
     ui->txtStartBit->setText(QString::number(startBit));
     ui->txtStartBit->blockSignals(false);
@@ -439,51 +439,39 @@ void NewGraphDialog::handleStartBitUpdate()
 {
     startBit = ui->txtStartBit->text().toInt();
     if (startBit < 0) startBit = 0;
-    if (startBit > 511) startBit = 511;
+    if (startBit > 2047) startBit = 2047;
     drawBitfield();
 }
 
 void NewGraphDialog::drawBitfield()
 {
     qDebug() << "Draw Bitfield";
-    uint8_t bitField[64];
-    int endBit, sBit;
-
-    memset(bitField, 0, 64);
-
-    //make the start bit a different color to set it apart
-    bitField[Utility::getByteFromBitPosition(startBit)] |= 1 << Utility::getBitFromBitPosition(startBit);
-
-    ui->gridData->setReference((unsigned char *)&bitField, false);
-
-    if (ui->cbIntel->isChecked())
-    {
-        endBit = startBit + dataLen - 1;
-        if (startBit < 0) startBit = 0;
-        if (endBit > 511) endBit = 511;
-        for (int y = startBit; y <= endBit; y++)
+    // Keep the existing eight-byte grid as a page around the selected start bit.
+    // The graph uses the absolute bit position, not this page-relative preview.
+    startBit = qBound(0, startBit, 2047);
+    const int page = (startBit / 64) * 64;
+    uint8_t bitField[64] = {};
+    const auto mark = [&](int bit) {
+        if (bit >= page && bit < page + 64)
         {
-            //bitField |= 1ull << y;
-            bitField[Utility::getByteFromBitPosition(y)] |= 1 << Utility::getBitFromBitPosition(y);
+            const int local = bit - page;
+            bitField[local / 8] |= 1u << (local % 8);
         }
-    }
-    else //big endian / motorola format
+    };
+    mark(startBit);
+    ui->gridData->setBytesToDraw(8);
+    ui->gridData->setToolTip(tr("Preview: payload bytes %1-%2 (zero-based); Start Bit is absolute.")
+        .arg(page / 8).arg(page / 8 + 7));
+    ui->gridData->setReference(bitField, false);
+    int bit = startBit;
+    for (int n = 0; n < dataLen && bit >= 0 && bit < 2048; ++n)
     {
-        //much more irritating than the intel version...
-        int size = dataLen;
-        sBit = startBit;
-        while (size > 0)
-        {
-            //bitField |= 1ull << sBit;
-            bitField[Utility::getByteFromBitPosition(sBit)] |= 1 << Utility::getBitFromBitPosition(sBit);
-            size--;
-            if ((sBit % 8) == 0) sBit += 15;
-            else sBit--;
-            if (sBit > 511) sBit = 511;
-        }
+        mark(bit);
+        if (ui->cbIntel->isChecked()) ++bit;
+        else if (bit % 8 == 0) bit += 15;
+        else --bit;
     }
-
-    ui->gridData->updateData((unsigned char *)&bitField, true);
+    ui->gridData->updateData(bitField, true);
 
     checkSignalAgreement();
 }
